@@ -1,0 +1,97 @@
+version: "3.9"
+
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    command: ["start-dev", "--import-realm", "--hostname-strict=false", "--hostname-url=http://keycloak:8080"]
+    environment:
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: admin
+    volumes:
+      - ./keycloak:/opt/keycloak/data/import
+    ports:
+      - "8080:8080"
+
+
+  catalogos-db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: catalogos
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  solicitudes-db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: solicitudes
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  distancias:
+    build: ./distancias
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      OIDC_ISSUER_URI: http://keycloak:8080/realms/tpi
+    depends_on:
+      keycloak:
+        condition: service_started
+    ports:
+      - "8082:8080"
+
+  catalogos:
+    build: ./catalogos
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      SPRING_DATASOURCE_URL: jdbc:postgresql://catalogos-db:5432/catalogos
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: postgres
+      OIDC_ISSUER_URI: http://keycloak:8080/realms/tpi
+    depends_on:
+      catalogos-db:
+        condition: service_healthy
+      keycloak:
+        condition: service_started
+    ports:
+      - "8083:8080"
+
+  solicitudes:
+    build: ./solicitudes
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      SPRING_DATASOURCE_URL: jdbc:postgresql://solicitudes-db:5432/solicitudes
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: postgres
+      OIDC_ISSUER_URI: http://keycloak:8080/realms/tpi
+      DISTANCIAS_URL: http://distancias:8080/api/distancias
+    depends_on:
+      solicitudes-db:
+        condition: service_healthy
+      keycloak:
+        condition: service_started
+      distancias:
+        condition: service_started
+    ports:
+      - "8084:8080"
+
+  gateway:
+    build: ./gateway
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      OIDC_ISSUER_URI: http://keycloak:8080/realms/tpi
+    depends_on:
+      - keycloak
+      - catalogos
+      - solicitudes
+      - distancias
+    ports:
+      - "8088:8080"
